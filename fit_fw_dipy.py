@@ -1,4 +1,5 @@
 import argparse
+import os
 import shutil
 from warnings import warn
 
@@ -101,7 +102,7 @@ def dpEstimatePulsationImplausible(data, gtab, affine, output_stem):
     _saveNifti(pis.astype("int16"), affine, f"{output_stem}desc-dwi_param-nonphysical_mask.nii.gz")
 
     # pulstation - dwi
-    dwisd = np.std(data[..., ~gtab.b0s_mask], axis=-1)
+    dwisd = np.std(dwi, axis=-1)
     _saveNifti(dwisd, affine, f"{output_stem}desc-dwi_param-pulsationSTD_map.nii.gz")
 
     # pulsation - b0 - has to have more than 1 b0 to estimate
@@ -111,7 +112,7 @@ def dpEstimatePulsationImplausible(data, gtab, affine, output_stem):
     else:
         if np.sum(gtab.b0s_mask) == 2:
             print(" -- WARNING - only 2 b0s to estimate pulsation - be careful with interpretation.")
-        b0ssd = np.std(data[..., gtab.b0s_mask], axis=-1)
+        b0ssd = np.std(b0s, axis=-1)
 
     _saveNifti(b0ssd, affine, f"{output_stem}desc-b0_param-pulsationSTD_map.nii.gz")
 
@@ -136,6 +137,8 @@ parser.add_argument("--dwi_bvec", type=str, required=True,
                     help="The bvec file that corresponds to the --dwi_data input.")
 parser.add_argument("--output_stem", type=str, required=True,
                     help="The file stem for result file names.")
+parser.add_argument("--dwi_mask", type=str, required=False,
+                    help="The mask file that corresponds to the --dwi_data input.")
 
 print("Parsing input arguments...")
 
@@ -145,6 +148,7 @@ dwi_data = args.dwi_data
 dwi_bval = args.dwi_bval
 dwi_bvec = args.dwi_bvec
 output_stem = args.output_stem
+dwi_mask = args.dwi_mask
 
 # what sanity checks are needed here?
 
@@ -163,13 +167,20 @@ affine = img.affine
 gtab = gradient_table(str(dwi_bval), str(dwi_bvec))
 
 # create a mask based on the data
-print(" -- Creating simple Median OTSU mask for tensor fitting...")
-_, mask = median_otsu(data, median_radius=5, numpass=5,
-                      vol_idx=[0, 1, 2], dilate=5)
+if dwi_mask is None:
+    print(" -- Creating simple Median OTSU mask for tensor fitting...")
+    _, mask = median_otsu(data, median_radius=5, numpass=5,
+                          vol_idx=[0, 1, 2], dilate=5)
 
-# write the mask to disk for reuse
-mout = nib.nifti1.Nifti1Image(mask.astype("int16"), affine)
-nib.save(mout, f"{output_stem}_desc-brain_mask.nii.gz")
+    # write the mask to disk for reuse
+    mout = nib.nifti1.Nifti1Image(mask.astype("bool"), affine)
+    nib.save(mout, f"{output_stem}_desc-brain_mask.nii.gz")
+
+else:
+    print(" -- Loading user provided mask for tensor fitting...")
+    mimg = nib.load(dwi_mask)
+    mask = mimg.get_fdata().astype("bool")
+    shutil.copyfile(dwi_mask, f"{output_stem}_desc-brain_mask.nii.gz")
 
 print(" -- Estimating Signal Plausibility and Pulsation...")
 # estimate some basic signal properties of the input data
